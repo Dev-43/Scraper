@@ -94,7 +94,8 @@
       <button id="btn-discover" onclick="runAction('discover')">1. Auto-Discover</button>
       <button id="btn-scrape" onclick="runAction('scrape')">2. Scrape Sponsors</button>
       <button id="btn-clean" class="secondary" onclick="runAction('clean')">Clean Deleted</button>
-      <button id="btn-contacts" onclick="runAction('contacts')">3. Find Contacts</button>
+      <button id="btn-contacts-free" onclick="runAction('contacts_free')">3. Find Contacts (Free)</button>
+      <button id="btn-contacts" class="secondary" onclick="runAction('contacts')">Find Contacts (Firecrawl)</button>
       <button id="btn-stop" class="danger" onclick="stopRun()" disabled>Stop</button>
     </section>
 
@@ -104,12 +105,22 @@
     </section>
 
     <section class="card">
-      <h3 style="margin:0 0 10px;font-size:0.95rem;">Top Companies (sorted by times_seen)</h3>
+      <h3 style="margin:0 0 10px;font-size:0.95rem;">Top Companies (India-leaning, sorted by times_seen)</h3>
       <table>
         <thead>
-          <tr><th>Company</th><th>Domain</th><th>Times Seen</th><th>Confidence</th><th>Platforms</th></tr>
+          <tr><th>Company</th><th>Domain</th><th>Region</th><th>Times Seen</th><th>Confidence</th><th>Platforms</th></tr>
         </thead>
         <tbody id="companies-body"></tbody>
+      </table>
+    </section>
+
+    <section class="card">
+      <h3 style="margin:0 0 10px;font-size:0.95rem;">Contacts &amp; Emails Found</h3>
+      <table>
+        <thead>
+          <tr><th>Company</th><th>Person</th><th>Title</th><th>Email</th><th>Status</th><th>Source</th></tr>
+        </thead>
+        <tbody id="contacts-body"></tbody>
       </table>
     </section>
   </div>
@@ -158,7 +169,7 @@
       badge.textContent = data.running ? `running: ${data.action}` : "idle";
       badge.className = data.running ? "badge running" : "badge";
 
-      ["btn-discover", "btn-scrape", "btn-clean", "btn-contacts"].forEach((id) => {
+      ["btn-discover", "btn-scrape", "btn-clean", "btn-contacts-free", "btn-contacts"].forEach((id) => {
         document.getElementById(id).disabled = data.running;
       });
       document.getElementById("btn-stop").disabled = !data.running;
@@ -171,12 +182,24 @@
       tbody.replaceChildren();
       for (const row of data.top_companies) {
         const tr = document.createElement("tr");
-        for (const key of ["company", "domain", "times_seen", "confidence", "platforms"]) {
+        for (const key of ["company", "domain", "region_fit", "times_seen", "confidence", "platforms"]) {
           const td = document.createElement("td");
           td.textContent = row[key] || "";
           tr.appendChild(td);
         }
         tbody.appendChild(tr);
+      }
+
+      const cbody = document.getElementById("contacts-body");
+      cbody.replaceChildren();
+      for (const row of data.contacts_preview || []) {
+        const tr = document.createElement("tr");
+        for (const key of ["company", "person_name", "title", "email", "email_status", "source_page"]) {
+          const td = document.createElement("td");
+          td.textContent = row[key] || "";
+          tr.appendChild(td);
+        }
+        cbody.appendChild(tr);
       }
     }
 

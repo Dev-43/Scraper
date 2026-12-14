@@ -22,7 +22,7 @@ STATIC_INDEX = BASE_DIR / "static" / "index.html"
 HOST = "127.0.0.1"
 PORT = 8765
 
-ALLOWED_ACTIONS = {"discover", "scrape", "clean", "contacts"}
+ALLOWED_ACTIONS = {"discover", "scrape", "clean", "contacts", "contacts_free"}
 
 STATE_LOCK = threading.Lock()
 CURRENT_PROC: subprocess.Popen[str] | None = None
@@ -85,17 +85,20 @@ def _build_command(action: str, payload: dict) -> list[str]:
             "--out", workbook,
             "--clean",
         ]
-    if action == "contacts":
+    if action in ("contacts", "contacts_free"):
         limit = _clamp_int(payload.get("limit"), 10, 1, 200)
         budget = _clamp_int(payload.get("budget"), 100, 1, 2000)
         delay = _clamp_float(payload.get("delay"), 1.0, 0.5, 30.0)
-        return [
+        cmd = [
             sys.executable, "-u", str(BASE_DIR / "firecrawl_contacts.py"),
             "--in", workbook,
             "--limit", str(limit),
             "--budget", str(budget),
             "--delay", str(delay),
         ]
+        if action == "contacts_free":
+            cmd.extend(["--free", "--auto-keep"])
+        return cmd
     raise ValueError("Unsupported action")
 
 
@@ -118,17 +121,21 @@ def _get_stats(workbook_name: str) -> dict:
     wb_file = _safe_xlsx_name(workbook_name)
     wb_path = BASE_DIR / wb_file
     companies: list[dict[str, str]] = []
-    contacts_count = 0
+    contacts_rows: list[dict[str, str]] = []
     sources_count = 0
 
     if wb_path.exists():
         try:
             wb = load_or_create_workbook(wb_path)
             companies = sheet_rows_as_dicts(wb["Companies"], COMPANIES_COLS)
-            contacts_count = len(sheet_rows_as_dicts(wb["Contacts"], CONTACTS_COLS))
+            contacts_rows = sheet_rows_as_dicts(wb["Contacts"], CONTACTS_COLS)
             sources_count = len(sheet_rows_as_dicts(wb["Sources"], SOURCES_COLS))
         except Exception:
             pass
+
+    contacts_with_info = [
+        c for c in contacts_rows if c.get("email") or c.get("person_name")
+    ]
 
     discovered_count = len(load_lines_file(BASE_DIR / "discovered_urls.txt"))
     blocked_count = len(load_lines_file(BASE_DIR / "blocked_urls.txt"))
@@ -148,10 +155,11 @@ def _get_stats(workbook_name: str) -> dict:
             "discovered_urls": discovered_count,
             "sources_scraped": sources_count,
             "companies": len(companies),
-            "contacts": contacts_count,
+            "contacts": len(contacts_rows),
             "blocked_urls": blocked_count,
         },
         "top_companies": companies[:25],
+        "contacts_preview": contacts_with_info[:30],
         "logs": logs,
     }
 
