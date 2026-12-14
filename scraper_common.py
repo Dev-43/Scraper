@@ -28,7 +28,7 @@ SECOND_LEVEL_TLDS = {
 
 COMPANIES_COLS = [
     "company", "website", "domain", "times_seen", "first_seen", "last_seen",
-    "confidence", "platforms", "sources", "category", "decision",
+    "confidence", "region_fit", "platforms", "sources", "category", "decision",
 ]
 CONTACTS_COLS = [
     "company", "domain", "person_name", "title", "priority", "email",
@@ -229,3 +229,57 @@ def rewrite_sheet(ws: openpyxl.worksheet.worksheet.Worksheet, cols: list[str], r
     ws.append(cols)
     for item in rows:
         ws.append([item.get(c, "") for c in cols])
+
+
+FOREIGN_LOCAL_TLDS = (".ca", ".uk", ".de", ".fr", ".au", ".jp", ".eu", ".nl", ".se", ".sg")
+FOREIGN_LOCAL_WORDS = (
+    "waterloo", "canadian", "canada", "ontario", "toronto", "california",
+    "texas", "michigan", "harvard", "stanford", "mit ", "oxford", "cambridge",
+)
+INDIA_WORDS = (
+    "india", "pune", "bengaluru", "bangalore", "mumbai", "hyderabad",
+    "delhi", "noida", "gurgaon", "gurugram", "chennai", "kolkata", "ahmedabad",
+)
+
+
+def classify_region_fit(domain: str, company: str = "") -> str:
+    """Classify sponsor as 'india', 'foreign-local', or 'global-tech'."""
+    d = domain.lower()
+    text = f"{d} {company}".lower()
+    if d.endswith((".in", ".co.in", ".ac.in", ".org.in")) or any(w in text for w in INDIA_WORDS):
+        return "india"
+    if d.endswith(FOREIGN_LOCAL_TLDS) or any(w in text for w in FOREIGN_LOCAL_WORDS):
+        return "foreign-local"
+    return "global-tech"
+
+
+def fetch_html_requests(url: str, timeout: int = 15) -> str | None:
+    """Fetch HTML via requests; return None on error or non-200."""
+    try:
+        resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
+        if resp.status_code == 200 and "text/html" in resp.headers.get("Content-Type", ""):
+            return resp.text
+    except requests.RequestException:
+        pass
+    return None
+
+
+def fetch_html_playwright(url: str, timeout_ms: int = 25000) -> str | None:
+    """Fetch rendered HTML using headless Chromium via Playwright."""
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError:
+        return None
+    try:
+        with sync_playwright() as p:
+            browser = p.chromium.launch(headless=True)
+            context = browser.new_context(user_agent=USER_AGENT)
+            page = context.new_page()
+            page.goto(url, wait_until="networkidle", timeout=timeout_ms)
+            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+            page.wait_for_timeout(1200)
+            html = page.content()
+            browser.close()
+            return html
+    except Exception:
+        return None

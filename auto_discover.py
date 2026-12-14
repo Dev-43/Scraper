@@ -5,9 +5,8 @@ from __future__ import annotations
 import argparse
 import re
 from pathlib import Path
-from urllib.parse import urljoin, urlparse
+from urllib.parse import urljoin
 
-import requests
 from bs4 import BeautifulSoup
 
 from scraper_common import (
@@ -15,6 +14,8 @@ from scraper_common import (
     USER_AGENT,
     can_fetch,
     extract_registered_domain,
+    fetch_html_playwright,
+    fetch_html_requests,
     load_lines_file,
     load_or_create_workbook,
     normalize_url,
@@ -77,42 +78,6 @@ PLATFORM_RULES: dict[str, dict] = {
 
 LISTING_KEYWORDS = ("hackathon", "hackathons", "event", "events", "sponsor", "sponsors", "partner", "partners")
 YEAR_RE = re.compile(r"\b(20\d{2})\b")
-
-
-def fetch_html_requests(url: str, timeout: int = 15) -> str | None:
-    """Fetch HTML via requests; return None on error or non-200."""
-    try:
-        resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
-        if resp.status_code == 200 and "text/html" in resp.headers.get("Content-Type", ""):
-            return resp.text
-        print(f"  [http {resp.status_code}] {url}", flush=True)
-    except requests.RequestException as exc:
-        print(f"  [req error] {url}: {exc}", flush=True)
-    return None
-
-
-def fetch_html_playwright(url: str, timeout_ms: int = 25000) -> str | None:
-    """Fetch rendered HTML using headless Chromium via Playwright."""
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        print("  [warn] playwright not installed; run `playwright install chromium`", flush=True)
-        return None
-
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(user_agent=USER_AGENT)
-            page = context.new_page()
-            page.goto(url, wait_until="networkidle", timeout=timeout_ms)
-            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            page.wait_for_timeout(1200)
-            html = page.content()
-            browser.close()
-            return html
-    except Exception as exc:
-        print(f"  [playwright error] {url}: {exc}", flush=True)
-        return None
 
 
 def extract_links(html: str, base_url: str) -> list[tuple[str, str]]:

@@ -9,7 +9,6 @@ from datetime import datetime
 from pathlib import Path
 from urllib.parse import urljoin, urlparse
 
-import requests
 from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
@@ -20,7 +19,10 @@ from scraper_common import (
     SOURCES_COLS,
     USER_AGENT,
     can_fetch,
+    classify_region_fit,
     extract_registered_domain,
+    fetch_html_playwright,
+    fetch_html_requests,
     is_skipped_domain,
     load_lines_file,
     load_or_create_workbook,
@@ -33,38 +35,6 @@ from scraper_common import (
 )
 
 SPONSOR_SECTION_RE = re.compile(r"sponsor|partner|supported\s+by|powered\s+by|backed\s+by", re.I)
-
-
-def fetch_tier1_requests(url: str, timeout: int = 15) -> str | None:
-    """Tier 1: static HTML fetch."""
-    try:
-        resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=timeout)
-        if resp.status_code == 200 and "text/html" in resp.headers.get("Content-Type", ""):
-            return resp.text
-    except requests.RequestException:
-        pass
-    return None
-
-
-def fetch_tier2_playwright(url: str, timeout_ms: int = 25000) -> str | None:
-    """Tier 2: headless Chromium render for JS-heavy pages."""
-    try:
-        from playwright.sync_api import sync_playwright
-    except ImportError:
-        return None
-    try:
-        with sync_playwright() as p:
-            browser = p.chromium.launch(headless=True)
-            context = browser.new_context(user_agent=USER_AGENT)
-            page = context.new_page()
-            page.goto(url, wait_until="networkidle", timeout=timeout_ms)
-            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
-            page.wait_for_timeout(1200)
-            html = page.content()
-            browser.close()
-            return html
-    except Exception:
-        return None
 
 
 def fetch_tier3_firecrawl(url: str, api_key: str) -> str | None:
@@ -124,7 +94,9 @@ def extract_sponsors_from_html(
         img = a.find("img")
         name = ""
         if img and img.get("alt"):
-            name = img["alt"].strip()
+            alt = img["alt"].strip()
+            if not alt.lower().startswith("undefined"):
+                name = alt
         if not name:
             name = (a.get("title") or a.get_text(" ", strip=True) or "").strip()
         if not name or len(name) > 60:
@@ -174,6 +146,7 @@ def main() -> None:
     parser.add_argument("--out", default="sponsors.xlsx", help="Output Excel workbook")
     parser.add_argument("--delay", type=float, default=2.0, help="Base delay between requests")
     parser.add_argument("--fallback-budget", type=int, default=30, help="Max Firecrawl credits for fallback")
+    parser.add_argument("--include-foreign", action="store_true", help="Keep local non-India orgs (e.g. .ca/.uk)")
     parser.add_argument("--clean", action="store_true", help="Move decision=delete rows to Rejected and exit")
     args = parser.parse_args()
 
@@ -230,12 +203,12 @@ def main() -> None:
 
         print(f"[scrape] {url}", flush=True)
         tier_used = "1"
-        html = fetch_tier1_requests(url)
+        html = fetch_html_requests(url)
         candidates = extract_sponsors_from_html(html, url, skip_domains) if html else []
 
         if not candidates:
             tier_used = "2"
-            html = fetch_tier2_playwright(url)
+            html = fetch_html_playwright(url)
             candidates = extract_sponsors_from_html(html, url, skip_domains) if html else []
 
         if not candidates and firecrawl_key and credits_used < args.fallback_budget:
@@ -259,6 +232,9 @@ def main() -> None:
                 dom = item["domain"].lower()
                 if dom in rejected_domains:
                     continue
+                region_fit = classify_region_fit(dom, item["company"])
+                if region_fit == "foreign-local" and not args.include_foreign:
+                    continue
                 if dom in companies_by_domain:
                     rec = companies_by_domain[dom]
                     existing_sources = [s.strip() for s in rec["sources"].split(" | ") if s.strip()]
@@ -270,6 +246,8 @@ def main() -> None:
                     existing_plats.add(platform)
                     rec["platforms"] = ", ".join(sorted(existing_plats))
                     rec["last_seen"] = today_str()
+                    if not rec.get("region_fit"):
+                        rec["region_fit"] = region_fit
                     if item["confidence"] == "high":
                         rec["confidence"] = "high"
                 else:
@@ -281,6 +259,7 @@ def main() -> None:
                         "first_seen": today_str(),
                         "last_seen": today_str(),
                         "confidence": item["confidence"],
+                        "region_fit": region_fit,
                         "platforms": platform,
                         "sources": url,
                         "category": "",
@@ -304,7 +283,10 @@ def main() -> None:
 
     sorted_companies = sorted(
         companies_by_domain.values(),
-        key=lambda r: int(r.get("times_seen") or 0),
+        key=lambda r: (
+            1 if r.get("region_fit") == "india" else 0,
+            int(r.get("times_seen") or 0),
+        ),
         reverse=True,
     )
     rewrite_sheet(wb["Companies"], COMPANIES_COLS, sorted_companies)
