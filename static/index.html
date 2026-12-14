@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ACM Hackathon — Sponsor Scraper Live</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --green: #22c55e;
+      --red: #ef4444;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; padding: 24px;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+      background: var(--bg); color: var(--text);
+    }
+    .wrap { max-width: 1120px; margin: 0 auto; display: grid; gap: 16px; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .badge {
+      padding: 4px 10px; border-radius: 999px; font-size: 0.8rem;
+      background: var(--card); border: 1px solid var(--border); color: var(--muted);
+    }
+    .badge.running { border-color: var(--green); color: var(--green); }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; }
+    .stat {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 14px;
+    }
+    .stat .label { font-size: 0.78rem; color: var(--muted); }
+    .stat .val { font-size: 1.6rem; font-weight: 700; margin-top: 4px; }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 16px;
+    }
+    .controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+    label { display: grid; gap: 4px; font-size: 0.8rem; color: var(--muted); }
+    input {
+      background: #0f172a; color: var(--text); border: 1px solid var(--border);
+      border-radius: 6px; padding: 7px 10px; width: 140px;
+    }
+    button {
+      background: var(--accent); color: #0f172a; font-weight: 600;
+      border: 0; border-radius: 6px; padding: 8px 14px; cursor: pointer;
+    }
+    button.secondary { background: #334155; color: var(--text); }
+    button.danger { background: var(--red); color: #fff; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    pre {
+      margin: 0; background: #020617; border: 1px solid var(--border);
+      border-radius: 8px; padding: 12px; height: 260px; overflow: auto;
+      font-size: 0.82rem; line-height: 1.45; color: #cbd5e1;
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
+    th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>ACM Hackathon — Sponsor Scraper</h1>
+      <div>
+        <span id="key-badge" class="badge">Firecrawl key: checking...</span>
+        <span id="status-badge" class="badge">idle</span>
+      </div>
+    </header>
+
+    <section class="grid">
+      <div class="stat"><div class="label">Discovered URLs</div><div class="val" id="c-discovered">0</div></div>
+      <div class="stat"><div class="label">Pages Scraped</div><div class="val" id="c-sources">0</div></div>
+      <div class="stat"><div class="label">Companies</div><div class="val" id="c-companies">0</div></div>
+      <div class="stat"><div class="label">Contacts</div><div class="val" id="c-contacts">0</div></div>
+      <div class="stat"><div class="label">Blocked URLs</div><div class="val" id="c-blocked">0</div></div>
+    </section>
+
+    <section class="card controls">
+      <label>Workbook (.xlsx)
+        <input id="workbook" value="sponsors.xlsx" />
+      </label>
+      <label>Limit / Platform
+        <input id="limit" type="number" value="10" min="1" max="200" />
+      </label>
+      <label>Firecrawl Budget
+        <input id="budget" type="number" value="30" min="0" max="2000" />
+      </label>
+      <button id="btn-discover" onclick="runAction('discover')">1. Auto-Discover</button>
+      <button id="btn-scrape" onclick="runAction('scrape')">2. Scrape Sponsors</button>
+      <button id="btn-clean" class="secondary" onclick="runAction('clean')">Clean Deleted</button>
+      <button id="btn-contacts" onclick="runAction('contacts')">3. Find Contacts</button>
+      <button id="btn-stop" class="danger" onclick="stopRun()" disabled>Stop</button>
+    </section>
+
+    <section class="card">
+      <h3 style="margin:0 0 10px;font-size:0.95rem;">Live Output</h3>
+      <pre id="logs">Waiting for a run...</pre>
+    </section>
+
+    <section class="card">
+      <h3 style="margin:0 0 10px;font-size:0.95rem;">Top Companies (sorted by times_seen)</h3>
+      <table>
+        <thead>
+          <tr><th>Company</th><th>Domain</th><th>Times Seen</th><th>Confidence</th><th>Platforms</th></tr>
+        </thead>
+        <tbody id="companies-body"></tbody>
+      </table>
+    </section>
+  </div>
+
+  <script>
+    async function runAction(action) {
+      const payload = {
+        action,
+        workbook: document.getElementById("workbook").value,
+        limit: Number(document.getElementById("limit").value),
+        budget: Number(document.getElementById("budget").value),
+      };
+      const res = await fetch("/api/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) {
+        const err = await res.json();
+        alert(err.error || "Failed to start");
+      }
+      pollStatus();
+    }
+
+    async function stopRun() {
+      await fetch("/api/stop", { method: "POST" });
+      pollStatus();
+    }
+
+    async function pollStatus() {
+      const wb = encodeURIComponent(document.getElementById("workbook").value || "sponsors.xlsx");
+      const res = await fetch(`/api/status?workbook=${wb}`);
+      if (!res.ok) return;
+      const data = await res.json();
+
+      document.getElementById("c-discovered").textContent = data.counts.discovered_urls;
+      document.getElementById("c-sources").textContent = data.counts.sources_scraped;
+      document.getElementById("c-companies").textContent = data.counts.companies;
+      document.getElementById("c-contacts").textContent = data.counts.contacts;
+      document.getElementById("c-blocked").textContent = data.counts.blocked_urls;
+
+      const keyBadge = document.getElementById("key-badge");
+      keyBadge.textContent = data.has_firecrawl_key ? "Firecrawl key: loaded" : "Firecrawl key: missing";
+
+      const badge = document.getElementById("status-badge");
+      badge.textContent = data.running ? `running: ${data.action}` : "idle";
+      badge.className = data.running ? "badge running" : "badge";
+
+      ["btn-discover", "btn-scrape", "btn-clean", "btn-contacts"].forEach((id) => {
+        document.getElementById(id).disabled = data.running;
+      });
+      document.getElementById("btn-stop").disabled = !data.running;
+
+      const logsEl = document.getElementById("logs");
+      logsEl.textContent = data.logs.length ? data.logs.join("\n") : "Waiting for a run...";
+      logsEl.scrollTop = logsEl.scrollHeight;
+
+      const tbody = document.getElementById("companies-body");
+      tbody.replaceChildren();
+      for (const row of data.top_companies) {
+        const tr = document.createElement("tr");
+        for (const key of ["company", "domain", "times_seen", "confidence", "platforms"]) {
+          const td = document.createElement("td");
+          td.textContent = row[key] || "";
+          tr.appendChild(td);
+        }
+        tbody.appendChild(tr);
+      }
+    }
+
+    pollStatus();
+    setInterval(pollStatus, 800);
+  </script>
+</body>
+</html>
