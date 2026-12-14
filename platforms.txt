@@ -1,0 +1,11 @@
+# Approved hackathon platforms (one main domain per line).
+# Run Step 0 (robots.txt + terms check) before enabling new platforms.
+devpost.com
+mlh.io
+devfolio.co
+unstop.com
+hack2skill.com
+hackerearth.com
+dorahacks.io
+ethglobal.com
+techgig.com
