@@ -8,6 +8,7 @@ import re
 from datetime import datetime
 from urllib.parse import urljoin
 
+from bs4 import BeautifulSoup
 from dotenv import load_dotenv
 
 from scraper_common import (
@@ -16,6 +17,8 @@ from scraper_common import (
     LOG_COLS,
     USER_AGENT,
     can_fetch,
+    fetch_html_playwright,
+    fetch_html_requests,
     load_or_create_workbook,
     polite_sleep,
     rewrite_sheet,
@@ -33,6 +36,7 @@ NAME_RE = re.compile(r"^[A-Z][a-z]{1,20}(?:\s+[A-Z][a-z]{1,20}){1,2}$")
 EMAIL_RE = re.compile(r"\b([a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,})\b")
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".ico")
 GENERIC_PREFIXES = {"info", "contact", "hello", "support", "hr", "careers", "jobs", "team", "admin", "partnerships"}
+NON_NAME_WORDS = {"enquire", "explore", "learn", "read", "contact", "join", "get", "view", "click", "apply", "submit"}
 
 
 def classify_title(line: str) -> str | None:
@@ -107,6 +111,8 @@ def extract_people_from_text(text: str) -> list[dict[str, str]]:
             if 0 <= neighbor_idx < len(lines):
                 cand = lines[neighbor_idx]
                 if NAME_RE.match(cand) and cand.lower() not in seen_names:
+                    if any(w in NON_NAME_WORDS for w in cand.lower().split()):
+                        continue
                     seen_names.add(cand.lower())
                     people.append({
                         "person_name": cand,
@@ -116,6 +122,25 @@ def extract_people_from_text(text: str) -> list[dict[str, str]]:
                     })
                     break
     return people
+
+
+def scrape_free_text(url: str) -> str:
+    """Scrape page text via requests + Playwright fallback (0 Firecrawl credits)."""
+    html = fetch_html_requests(url)
+    if not html:
+        html = fetch_html_playwright(url)
+    if not html:
+        return ""
+    soup = BeautifulSoup(html, "html.parser")
+    mailtos = [
+        a["href"].split("mailto:", 1)[1].split("?")[0].strip()
+        for a in soup.find_all("a", href=True)
+        if a["href"].lower().startswith("mailto:")
+    ]
+    text = soup.get_text("\n", strip=True)
+    if mailtos:
+        text = "\n".join(mailtos) + "\n" + text
+    return text
 
 
 def scrape_with_firecrawl(app, url: str, use_ai: bool) -> str:
@@ -135,17 +160,21 @@ def main() -> None:
     parser.add_argument("--in", dest="workbook", default="sponsors.xlsx", help="Input/output workbook")
     parser.add_argument("--limit", type=int, default=40, help="Max companies per run")
     parser.add_argument("--budget", type=int, default=900, help="Max Firecrawl credits per run")
-    parser.add_argument("--paths", nargs="+", default=["/team", "/about", "/contact", "/careers"])
+    parser.add_argument("--paths", nargs="+", default=["/", "/contact", "/about", "/team", "/careers"])
     parser.add_argument("--ai", action="store_true", help="Enable AI extraction (+4 credits/page)")
+    parser.add_argument("--free", action="store_true", help="Use free requests+Playwright instead of Firecrawl")
+    parser.add_argument("--auto-keep", action="store_true", help="Include undecided non-foreign companies")
     parser.add_argument("--delay", type=float, default=1.0, help="Delay between requests (seconds)")
     args = parser.parse_args()
 
     api_key = os.getenv("FIRECRAWL_API_KEY", "").strip()
-    if not api_key:
-        raise SystemExit("Set FIRECRAWL_API_KEY in your .env file.")
-
-    from firecrawl import FirecrawlApp
-    app = FirecrawlApp(api_key=api_key)
+    use_free = args.free or not api_key
+    app = None
+    if not use_free:
+        from firecrawl import FirecrawlApp
+        app = FirecrawlApp(api_key=api_key)
+    else:
+        print("[mode] Running in FREE mode (requests + Playwright, 0 Firecrawl credits).", flush=True)
 
     wb = load_or_create_workbook(args.workbook)
     companies = sheet_rows_as_dicts(wb["Companies"], COMPANIES_COLS)
@@ -154,11 +183,14 @@ def main() -> None:
 
     targets = [
         c for c in companies
-        if c.get("decision", "").strip().lower() == "keep"
+        if (
+            c.get("decision", "").strip().lower() == "keep"
+            or (args.auto_keep and not c.get("decision", "").strip() and c.get("region_fit") != "foreign-local")
+        )
         and c.get("domain", "").lower() not in processed_domains
     ]
     if not targets:
-        print("No undecided/unprocessed companies with decision=keep found.", flush=True)
+        print("No matching unprocessed companies found.", flush=True)
         return
 
     credits_used = 0
@@ -166,7 +198,7 @@ def main() -> None:
     urls_failed = 0
     robots_cache: dict = {}
     started = datetime.now().isoformat(timespec="seconds")
-    cost_per_page = 5 if args.ai else 1
+    cost_per_page = 0 if use_free else (5 if args.ai else 1)
 
     for comp in targets[: args.limit]:
         if credits_used + cost_per_page > args.budget:
@@ -189,7 +221,7 @@ def main() -> None:
                 print(f"  [skip-robots] {page_url}", flush=True)
                 continue
             try:
-                text = scrape_with_firecrawl(app, page_url, args.ai)
+                text = scrape_free_text(page_url) if use_free else scrape_with_firecrawl(app, page_url, args.ai)
                 credits_used += cost_per_page
                 urls_ok += 1
             except Exception as exc:
@@ -229,6 +261,26 @@ def main() -> None:
                 "needs_review": person["needs_review"],
                 "note": "",
             })
+
+        personal_emails = [e for e in all_emails if e.split("@", 1)[0] not in GENERIC_PREFIXES]
+        for em in personal_emails:
+            if not any(r["email"] == em for r in new_rows):
+                new_rows.append({
+                    "company": comp["company"],
+                    "domain": domain,
+                    "person_name": "",
+                    "title": "",
+                    "priority": "primary",
+                    "email": em,
+                    "email_status": "found",
+                    "verify_status": "unverified",
+                    "verified_by": "",
+                    "verified_on": "",
+                    "source_page": source_page,
+                    "linkedin_url": "",
+                    "needs_review": "yes",
+                    "note": "direct email found on site",
+                })
 
         if not new_rows and generic_emails:
             new_rows.append({
