@@ -19,6 +19,10 @@ substack.com
 reddit.com
 devpost.com
 mlh.io
+mlh.com
+nsb.dev
+warpcast.com
+dev.to
 devfolio.co
 unstop.com
 hack2skill.com
