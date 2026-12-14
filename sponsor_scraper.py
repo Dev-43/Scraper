@@ -146,7 +146,6 @@ def main() -> None:
     parser.add_argument("--out", default="sponsors.xlsx", help="Output Excel workbook")
     parser.add_argument("--delay", type=float, default=2.0, help="Base delay between requests")
     parser.add_argument("--fallback-budget", type=int, default=30, help="Max Firecrawl credits for fallback")
-    parser.add_argument("--include-foreign", action="store_true", help="Keep local non-India orgs (e.g. .ca/.uk)")
     parser.add_argument("--clean", action="store_true", help="Move decision=delete rows to Rejected and exit")
     args = parser.parse_args()
 
@@ -233,8 +232,6 @@ def main() -> None:
                 if dom in rejected_domains:
                     continue
                 region_fit = classify_region_fit(dom, item["company"])
-                if region_fit == "foreign-local" and not args.include_foreign:
-                    continue
                 if dom in companies_by_domain:
                     rec = companies_by_domain[dom]
                     existing_sources = [s.strip() for s in rec["sources"].split(" | ") if s.strip()]
@@ -283,10 +280,7 @@ def main() -> None:
 
     sorted_companies = sorted(
         companies_by_domain.values(),
-        key=lambda r: (
-            1 if r.get("region_fit") == "india" else 0,
-            int(r.get("times_seen") or 0),
-        ),
+        key=lambda r: int(r.get("times_seen") or 0),
         reverse=True,
     )
     rewrite_sheet(wb["Companies"], COMPANIES_COLS, sorted_companies)

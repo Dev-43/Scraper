@@ -1,5 +1,4 @@
-# Approved India-leaning hackathon platforms (one main domain per line).
-# International-heavy platforms are commented out by default; uncomment if needed.
+# Approved hackathon platforms (one main domain per line).
 devfolio.co
 unstop.com
 hack2skill.com
@@ -7,5 +6,5 @@ hackerearth.com
 techgig.com
 dorahacks.io
 devpost.com
-# mlh.io
-# ethglobal.com
+mlh.io
+ethglobal.com
