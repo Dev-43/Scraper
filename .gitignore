@@ -1,0 +1,15 @@
+# Secrets and environment
+.env
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Generated workbooks and backups (contain personal contact data)
+*.xlsx
+*.bak
+
+# Generated runtime logs / URL lists
+blocked_urls.txt
+discovered_urls.txt
+discovery_report.txt
