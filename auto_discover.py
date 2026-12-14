@@ -26,8 +26,8 @@ from scraper_common import (
 PLATFORM_RULES: dict[str, dict] = {
     "devpost.com": {
         "listings": ["https://devpost.com/hackathons"],
-        "event_re": re.compile(r"^https?://[a-z0-9-]+\.devpost\.com/?$"),
-        "needs_js": False,
+        "event_re": re.compile(r"^https?://(?!help\.|info\.|support\.|blog\.|www\.)[a-z0-9-]+\.devpost\.com/?$"),
+        "needs_js": True,
     },
     "mlh.io": {
         "listings": [
@@ -35,7 +35,7 @@ PLATFORM_RULES: dict[str, dict] = {
             "https://mlh.io/seasons/2025/events",
             "https://mlh.io/seasons/2024/events",
         ],
-        "event_re": re.compile(r"^https?://(?!mlh\.io)[a-z0-9.-]+\.[a-z]{2,}"),
+        "event_re": re.compile(r"^https?://(?!(?:www\.|sponsor\.)?mlh\.com|dev\.to|mlh\.io)[a-z0-9.-]+\.[a-z]{2,}"),
         "needs_js": False,
     },
     "devfolio.co": {
